@@ -342,7 +342,7 @@ def build_progress_report_pdf(
             else:
                 meta_lines.append("<i>AI Status:</i> Awaiting AI analysis.")
 
-            thumb = _build_pdf_thumbnail(ph.storage_path) if (upload_dir or ph.storage_path.startswith("s3:")) else None
+            thumb = _build_pdf_thumbnail(ph.storage_path) if upload_dir else None
             if thumb is not None:
                 row = [[thumb, Paragraph("<br/>".join(meta_lines), body_style)]]
                 card = Table(row, colWidths=[60 * mm, 120 * mm])

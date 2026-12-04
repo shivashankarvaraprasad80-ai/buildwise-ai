@@ -1,9 +1,10 @@
 from io import BytesIO
 import json
-from types import SimpleNamespace
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from PIL import Image
+import yaml
 
 from app.core.config import Settings, get_settings
 
@@ -26,9 +27,32 @@ def test_production_database_url_and_cors_normalization():
         "http://localhost:5173",
         "https://buildwise.vercel.app",
     ]
+    assert s.is_smtp_configured is False
 
     s2 = Settings(DATABASE_URL="postgresql://user:pass@host:5432/db")
     assert s2.DATABASE_URL == "postgresql+psycopg://user:pass@host:5432/db"
+
+
+def test_render_yaml_has_no_s3_or_r2_requirements_and_has_fastapi_and_postgres():
+    render_path = Path(__file__).resolve().parents[2] / "render.yaml"
+    data = yaml.safe_load(render_path.read_text(encoding="utf-8"))
+
+    assert len(data["services"]) == 1
+    svc = data["services"][0]
+    assert svc["name"] == "buildwise-ai-api"
+    assert svc["rootDir"] == "backend"
+    assert "alembic upgrade head" in svc["startCommand"]
+    assert "uvicorn app.main:app" in svc["startCommand"]
+    assert svc["healthCheckPath"] == "/api/v1/health"
+
+    env_keys = {item["key"] for item in svc["envVars"]}
+    for forbidden in ("S3_BUCKET", "S3_ENDPOINT_URL", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "STORAGE_BACKEND"):
+        assert forbidden not in env_keys
+    for required in ("DATABASE_URL", "FRONTEND_APP_URL", "BACKEND_CORS_ORIGINS", "LLM_API_KEY", "UPLOAD_DIR"):
+        assert required in env_keys
+
+    assert len(data["databases"]) == 1
+    assert data["databases"][0]["name"] == "buildwise-ai-db"
 
 
 def test_health_endpoint_exposes_readiness_without_secrets(client: TestClient):
@@ -37,55 +61,25 @@ def test_health_endpoint_exposes_readiness_without_secrets(client: TestClient):
     body = res.json()
     assert body["status"] == "ok"
     assert body["database"] == "connected"
-    assert "storage_backend" in body
-    assert "storage_configured" in body
+    assert body["storage_backend"] == "local"
+    assert body["storage_configured"] is True
     assert "environment" in body
     serialized = json.dumps(body)
     assert "postgres" not in serialized.lower()
     assert "aiza" not in serialized.lower()
 
 
-def test_s3_object_storage_upload_read_analyse_pdf_and_delete(
+def test_local_backend_photo_storage_and_missing_file_graceful_handling(
     client: TestClient, auth_headers: dict[str, str], monkeypatch
 ):
-    fake_bucket: dict[str, tuple[bytes, str]] = {}
-
-    class FakeBody:
-        def __init__(self, data: bytes):
-            self._data = data
-
-        def read(self) -> bytes:
-            return self._data
-
-    class FakeS3Client:
-        def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str):
-            assert Bucket == "buildwise-prod-photos"
-            fake_bucket[Key] = (Body, ContentType)
-
-        def get_object(self, *, Bucket: str, Key: str):
-            assert Bucket == "buildwise-prod-photos"
-            if Key not in fake_bucket:
-                raise KeyError("NoSuchKey")
-            return {"Body": FakeBody(fake_bucket[Key][0])}
-
-        def delete_object(self, *, Bucket: str, Key: str):
-            assert Bucket == "buildwise-prod-photos"
-            fake_bucket.pop(Key, None)
-
-    monkeypatch.setenv("STORAGE_BACKEND", "s3")
-    monkeypatch.setenv("S3_BUCKET", "buildwise-prod-photos")
-    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
-    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
     monkeypatch.setenv("LLM_API_KEY", "test-vision-key")
     get_settings.cache_clear()
-
-    monkeypatch.setattr("app.services.storage_service._get_s3_client", lambda: FakeS3Client())
 
     proj = client.post(
         "/api/v1/projects",
         headers=auth_headers,
         json={
-            "name": "Cloud Storage Test Project",
+            "name": "Local Storage Test Project",
             "location": "Bengaluru",
             "status": "in_progress",
             "plot_area_sqft": 1500,
@@ -102,12 +96,11 @@ def test_s3_object_storage_upload_read_analyse_pdf_and_delete(
     up = client.post(
         f"/api/v1/projects/{project_id}/photos",
         headers=auth_headers,
-        data={"caption": "S3 Footing Photo", "location_note": "West Grid"},
+        data={"caption": "Local Footing Photo", "location_note": "West Grid"},
         files={"file": ("west_footing.jpg", BytesIO(img_bytes), "image/jpeg")},
     )
     assert up.status_code == 201
     photo_id = up.json()["id"]
-    assert len(fake_bucket) == 1
 
     # Download via authenticated endpoint
     fetched = client.get(f"/api/v1/photos/{photo_id}/file", headers=auth_headers)
@@ -118,7 +111,7 @@ def test_s3_object_storage_upload_read_analyse_pdf_and_delete(
     other = client.post(
         "/api/v1/auth/register",
         json={
-            "email": "s3_other@buildwise.ai",
+            "email": "local_other@buildwise.ai",
             "full_name": "Other User",
             "password": "OtherPassword123!",
             "role": "homeowner",
@@ -127,7 +120,7 @@ def test_s3_object_storage_upload_read_analyse_pdf_and_delete(
     other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
     assert client.get(f"/api/v1/photos/{photo_id}/file", headers=other_headers).status_code == 404
 
-    # AI analysis reads directly from S3 object storage
+    # AI analysis reads directly from local upload directory
     class FakeResponse:
         status_code = 200
 
@@ -176,12 +169,23 @@ def test_s3_object_storage_upload_read_analyse_pdf_and_delete(
     an = client.post(f"/api/v1/photos/{photo_id}/analyse", headers=auth_headers)
     assert an.status_code == 201
 
-    # PDF generation embeds S3 thumbnail cleanly
+    # PDF generation embeds thumbnail cleanly
     pdf = client.get(f"/api/v1/projects/{project_id}/report/pdf", headers=auth_headers)
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF")
 
-    # Deleting photo removes object from S3 bucket
+    # Simulate ephemeral container file disappearance -> handles missing file gracefully (404 + PDF still succeeds)
+    for f in get_settings().upload_path.iterdir():
+        if f.is_file():
+            f.unlink()
+
+    missing_get = client.get(f"/api/v1/photos/{photo_id}/file", headers=auth_headers)
+    assert missing_get.status_code == 404
+    assert missing_get.json()["code"] == "file_missing"
+
+    pdf_missing_thumb = client.get(f"/api/v1/projects/{project_id}/report/pdf", headers=auth_headers)
+    assert pdf_missing_thumb.status_code == 200
+    assert pdf_missing_thumb.content.startswith(b"%PDF")
+
     deleted = client.delete(f"/api/v1/photos/{photo_id}", headers=auth_headers)
     assert deleted.status_code == 204
-    assert len(fake_bucket) == 0

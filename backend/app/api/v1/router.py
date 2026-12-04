@@ -40,7 +40,7 @@ def health_check(response: Response, db: Session = Depends(get_db)) -> dict:
         "jwt_configured": settings.has_secure_jwt_secret,
         "llm_configured": bool(settings.effective_llm_api_key),
         "llm_provider": settings.LLM_PROVIDER,
-        "storage_backend": settings.STORAGE_BACKEND,
+        "storage_backend": "local",
         "storage_configured": settings.is_storage_configured,
         "smtp_configured": settings.is_smtp_configured,
         **({"database_error": db_error} if db_error else {}),

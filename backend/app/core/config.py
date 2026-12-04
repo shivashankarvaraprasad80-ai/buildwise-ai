@@ -31,16 +31,9 @@ class Settings(BaseSettings):
 
     BACKEND_CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # File Uploads & Persistent Object Storage
+    # File Uploads (Temporary local backend storage)
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 10
-    STORAGE_BACKEND: str = "local"  # local | s3
-    S3_BUCKET: str = ""
-    S3_REGION: str = "auto"
-    S3_ENDPOINT_URL: str = ""
-    S3_ACCESS_KEY_ID: str = Field(default="", repr=False)
-    S3_SECRET_ACCESS_KEY: str = Field(default="", repr=False)
-    S3_KEY_PREFIX: str = "site-photos"
 
     # Rate Limiting
     RATE_LIMIT_ENABLED: bool = True
@@ -90,14 +83,10 @@ class Settings(BaseSettings):
 
     @property
     def is_storage_configured(self) -> bool:
-        backend = self.STORAGE_BACKEND.lower().strip()
-        if backend == "s3":
-            return bool(
-                self.S3_BUCKET.strip()
-                and self.S3_ACCESS_KEY_ID.strip()
-                and self.S3_SECRET_ACCESS_KEY.strip()
-            )
-        return backend == "local"
+        try:
+            return self.upload_path.is_dir()
+        except OSError:
+            return False
 
     @property
     def effective_llm_api_key(self) -> str:
