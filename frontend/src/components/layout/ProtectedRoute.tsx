@@ -18,5 +18,5 @@ export const ProtectedRoute: React.FC = () => {
     return <Navigate to="/login" replace />;
   }
 
-  return <Outlet />;
+  return <Outlet key={user.id} />;
 };

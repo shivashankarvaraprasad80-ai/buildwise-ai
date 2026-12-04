@@ -404,7 +404,20 @@ export const DashboardPage: React.FC = () => {
             </table>
           </div>
         ) : (
-          <p className="text-sm text-slate-500">No projects created yet.</p>
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center">
+            <p className="text-sm font-medium text-navy-900">No construction projects created yet.</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Your workspace is private and ready. Create your first construction project to track budgets, house plans, materials, 3D views, and site progress.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="bw-btn-primary mt-4 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Your First Project
+            </button>
+          </div>
         )}
       </div>
 

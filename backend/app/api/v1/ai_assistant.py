@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_owned_project
 from app.core.config import get_settings
+from app.core.exceptions import AppException
 from app.db.session import get_db
 from app.models.chat import ChatHistory
 from app.models.user import User
@@ -30,6 +31,16 @@ def get_assistant_status(_: User = Depends(get_current_user)) -> dict:
     }
 
 
+def _assert_session_ownership(db: Session, session_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    foreign_row = db.scalar(
+        select(ChatHistory.id)
+        .where(ChatHistory.session_id == session_id, ChatHistory.user_id != user_id)
+        .limit(1)
+    )
+    if foreign_row is not None:
+        raise AppException(status_code=404, detail="Conversation session not found.", code="session_not_found")
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat_with_assistant(
     payload: ChatRequest,
@@ -42,6 +53,8 @@ async def chat_with_assistant(
         else None
     )
     session_id = payload.session_id or uuid.uuid4()
+    if payload.session_id:
+        _assert_session_ownership(db, session_id, current_user.id)
 
     reply_text, metadata = await generate_assistant_reply(
         db=db,
@@ -113,6 +126,7 @@ def get_session_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ChatHistory]:
+    _assert_session_ownership(db, session_id, current_user.id)
     return list(
         db.scalars(
             select(ChatHistory)
@@ -128,6 +142,7 @@ def delete_session(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
+    _assert_session_ownership(db, session_id, current_user.id)
     rows = db.scalars(
         select(ChatHistory).where(
             ChatHistory.user_id == current_user.id, ChatHistory.session_id == session_id

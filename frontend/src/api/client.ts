@@ -8,7 +8,15 @@ function normalizeApiBase(rawValue?: string): string {
 }
 
 const API_BASE = normalizeApiBase(import.meta.env.VITE_API_BASE_URL);
-const TOKEN_KEY = "buildwise_access_token";
+export const AUTH_TOKEN_KEY = "buildwise_access_token";
+export const AUTH_UNAUTHORIZED_EVENT = "buildwise:unauthorized";
+
+function notifyUnauthorized(): void {
+  setStoredToken(null);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -23,14 +31,14 @@ export class ApiError extends Error {
 }
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return localStorage.getItem(AUTH_TOKEN_KEY);
 }
 
 export function setStoredToken(token: string | null): void {
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
   } else {
-    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
   }
 }
 
@@ -68,7 +76,7 @@ export async function apiRequest<T>(
       // Non-JSON error body
     }
     if (response.status === 401) {
-      setStoredToken(null);
+      notifyUnauthorized();
     }
     throw new ApiError(detail, response.status, code);
   }
@@ -87,6 +95,9 @@ export async function downloadAuthenticatedBlob(path: string, filename: string):
   }
   const response = await fetch(`${API_BASE}${path}`, { headers });
   if (!response.ok) {
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
     throw new ApiError("Failed to download report", response.status);
   }
   const blob = await response.blob();

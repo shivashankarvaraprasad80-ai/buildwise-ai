@@ -403,13 +403,17 @@ async def ai_modify_studio_model(
     if payload.config.project_id:
         get_owned_project(payload.config.project_id, db, current_user)
 
+    existing: BuildingModel | None = None
+    if payload.building_model_id:
+        existing = db.get(BuildingModel, payload.building_model_id)
+        if not existing or existing.user_id != current_user.id:
+            raise AppException(status_code=404, detail="3D building model not found.", code="model_not_found")
+
     updated_cfg, patch = await apply_ai_design_modification(payload.config, payload.instruction)
     scene = generate_3d_studio_model(updated_cfg)
 
     saved_model = None
-    if payload.building_model_id:
-        existing = db.get(BuildingModel, payload.building_model_id)
-        if existing and existing.user_id == current_user.id and payload.save_version:
+    if existing and payload.save_version:
             latest_ver = db.scalar(
                 select(ModelVersion)
                 .where(ModelVersion.building_model_id == existing.id)

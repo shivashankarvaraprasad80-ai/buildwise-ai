@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_owned_project
 from app.core.exceptions import AppException
 from app.db.session import get_db
+from app.models.cost_estimate import CostEstimate
 from app.models.material_recommendation import MaterialRecommendation
 from app.models.user import User
 from app.schemas.material import (
@@ -28,6 +29,26 @@ def generate_recommendations(
 ) -> dict:
     if payload.project_id:
         get_owned_project(payload.project_id, db, current_user)
+    if payload.cost_estimate_id:
+        estimate = db.get(CostEstimate, payload.cost_estimate_id)
+        if not estimate or estimate.user_id != current_user.id:
+            raise AppException(status_code=404, detail="Cost estimate not found.", code="estimate_not_found")
+        if payload.project_id and estimate.project_id and estimate.project_id != payload.project_id:
+            raise AppException(
+                status_code=404,
+                detail="Cost estimate does not belong to the specified project.",
+                code="estimate_not_found",
+            )
+    if payload.cost_estimate_id:
+        estimate = db.get(CostEstimate, payload.cost_estimate_id)
+        if not estimate or estimate.user_id != current_user.id:
+            raise AppException(status_code=404, detail="Cost estimate not found.", code="estimate_not_found")
+        if payload.project_id and estimate.project_id and estimate.project_id != payload.project_id:
+            raise AppException(
+                status_code=404,
+                detail="Cost estimate does not belong to the specified project.",
+                code="estimate_not_found",
+            )
 
     result = recommend_materials(payload)
     if not payload.save:
@@ -68,6 +89,8 @@ def list_recommendations(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[MaterialRecommendation]:
+    if project_id:
+        get_owned_project(project_id, db, current_user)
     stmt = select(MaterialRecommendation).where(MaterialRecommendation.user_id == current_user.id)
     if project_id:
         stmt = stmt.where(MaterialRecommendation.project_id == project_id)

@@ -81,6 +81,8 @@ def list_plans(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[HousePlanResponse]:
+    if project_id:
+        get_owned_project(project_id, db, current_user)
     stmt = select(HousePlan).where(HousePlan.user_id == current_user.id)
     if project_id:
         stmt = stmt.where(HousePlan.project_id == project_id)
