@@ -55,14 +55,6 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     SMTP_USE_SSL: bool = False
 
-    # AI Assistant (Module 4)
-    LLM_PROVIDER: str = "gemini"
-    LLM_API_KEY: str = Field(default="", repr=False)
-    GEMINI_API_KEY: str = Field(default="", repr=False)
-    GOOGLE_API_KEY: str = Field(default="", repr=False)
-    LLM_MODEL: str = "gemini-2.5-flash"
-    LLM_BASE_URL: str = ""
-
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
@@ -87,10 +79,6 @@ class Settings(BaseSettings):
             return self.upload_path.is_dir()
         except OSError:
             return False
-
-    @property
-    def effective_llm_api_key(self) -> str:
-        return (self.LLM_API_KEY or self.GEMINI_API_KEY or self.GOOGLE_API_KEY).strip()
 
     @property
     def has_placeholder_db_password(self) -> bool:

@@ -338,13 +338,33 @@ export interface MonitoringOverview {
   photo_analytics?: PhotoAnalyticsSummary;
 }
 
+export interface KnowledgeSourceRef {
+  slug: string;
+  topic: string;
+  category: string;
+  source_reference: string;
+  verification_status: string;
+  relevance_score?: number;
+}
+
+export interface ChatMessageMetadata {
+  source_mode?: "deterministic_calculation" | "database_retrieval" | "rag_internal" | "insufficient_data" | string;
+  provider?: string;
+  model?: string;
+  engine?: string;
+  retrieval_mode?: string;
+  knowledge_sources?: KnowledgeSourceRef[];
+  missing_inputs?: string[];
+  [key: string]: unknown;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
   project_id: string | null;
   role: "user" | "assistant";
   content: string;
-  metadata_json: Record<string, unknown>;
+  metadata_json: ChatMessageMetadata;
   created_at: string;
 }
 
@@ -358,6 +378,50 @@ export interface ChatSessionSummary {
 
 export interface AssistantStatus {
   configured: boolean;
+  external_llm_configured?: boolean;
+  llm_free_mode?: boolean;
+  independent_mode_ready?: boolean;
+  knowledge_base_ready?: boolean;
+  deterministic_engines_ready?: boolean;
   provider: string;
   model: string;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  slug: string;
+  category: string;
+  topic: string;
+  stage_name: string;
+  applicable_region: string;
+  summary: string;
+  detailed_guidance: string;
+  checklist_items_json: string[];
+  keywords_json: string[];
+  assumptions_json: string[];
+  source_reference: string;
+  verification_status: string;
+  engineering_disclaimer: string;
+  requires_professional_verification: boolean;
+  relevance_score: number;
+}
+
+export interface KnowledgeSearchResponse {
+  query: string;
+  retrieval_mode: string;
+  sufficient: boolean;
+  total_matches: number;
+  missing_information_note?: string | null;
+  disclaimer: string;
+  results: KnowledgeEntry[];
+}
+
+export interface KnowledgeCategoriesResponse {
+  categories: Array<{
+    category: string;
+    entry_count: number;
+    sample_topics: string[];
+  }>;
+  stages: string[];
+  regions: string[];
 }

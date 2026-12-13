@@ -86,6 +86,7 @@ class AIDesignPatch(BaseModel):
     staircase_location: StaircaseLoc | None = None
     parking_spaces: int | None = Field(default=None, ge=0, le=6)
     summary: str = Field(default="Applied AI design adjustment", max_length=255)
+    source_mode: str = Field(default="deterministic_rule", max_length=40)
 
 
 class StudioProgressUpdateRequest(BaseModel):

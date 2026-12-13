@@ -120,7 +120,7 @@ def test_3d_studio_generation_persistence_monitoring_sync_and_pdf(
 
 
 def test_3d_studio_import_house_plan_and_ai_modify(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch
+    client: TestClient, auth_headers: dict[str, str]
 ):
     project_id = _create_project(client, auth_headers)
 
@@ -148,19 +148,7 @@ def test_3d_studio_import_house_plan_and_ai_modify(
     model_id = imported.json()["id"]
     assert imported.json()["config"]["bedrooms"] == 2
 
-    # Mock LLM patch response for AI-assisted modification
-    monkeypatch.setenv("LLM_API_KEY", "test-key")
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
-    get_settings.cache_clear()
-
-    async def fake_gemini(*args, **kwargs):
-        return (
-            '{"add_bedrooms": 1, "num_floors_delta": 1, "roof_type": "gable", '
-            '"has_balcony": true, "summary": "Added 1 bedroom, second floor, and gable roof"}'
-        )
-
-    monkeypatch.setattr("app.services.studio_3d_engine._call_gemini", fake_gemini)
-
+    # Deterministic rule-based modification without any LLM
     ai_res = client.post(
         "/api/v1/studio/ai-modify",
         headers=auth_headers,

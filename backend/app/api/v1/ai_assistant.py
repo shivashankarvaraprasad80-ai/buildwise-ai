@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_owned_project
@@ -23,11 +23,15 @@ router = APIRouter(prefix="/assistant", tags=["Module 4: BuildWise AI Assistant"
 
 @router.get("/status")
 def get_assistant_status(_: User = Depends(get_current_user)) -> dict:
-    settings = get_settings()
     return {
-        "configured": bool(settings.effective_llm_api_key),
-        "provider": settings.LLM_PROVIDER,
-        "model": settings.LLM_MODEL,
+        "configured": True,
+        "external_llm_configured": False,
+        "llm_free_mode": True,
+        "independent_mode_ready": True,
+        "knowledge_base_ready": True,
+        "deterministic_engines_ready": True,
+        "provider": "internal_rule_engine",
+        "model": "pg-fts-deterministic-v1",
     }
 
 
@@ -111,13 +115,26 @@ def list_sessions(
                 "session_id": row.session_id,
                 "project_id": row.project_id,
                 "last_message": row.content[:100],
+                "has_user_preview": row.role == "user",
                 "message_count": 1,
                 "updated_at": row.created_at,
             }
         else:
             grouped[row.session_id]["message_count"] += 1
+            if row.role == "user" and not grouped[row.session_id]["has_user_preview"]:
+                grouped[row.session_id]["last_message"] = row.content[:100]
+                grouped[row.session_id]["has_user_preview"] = True
 
-    return [ChatSessionSummary(**val) for val in grouped.values()]
+    return [
+        ChatSessionSummary(
+            session_id=val["session_id"],
+            project_id=val["project_id"],
+            last_message=val["last_message"],
+            message_count=val["message_count"],
+            updated_at=val["updated_at"],
+        )
+        for val in grouped.values()
+    ]
 
 
 @router.get("/sessions/{session_id}", response_model=list[ChatMessageResponse])
@@ -136,6 +153,30 @@ def get_session_messages(
     )
 
 
+@router.delete("/sessions")
+def delete_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Delete all AI Assistant conversation history belonging to the authenticated user."""
+    session_ids = db.scalars(
+        select(ChatHistory.session_id)
+        .where(ChatHistory.user_id == current_user.id)
+        .distinct()
+    ).all()
+    if not session_ids:
+        return {"deleted_sessions": 0, "deleted_messages": 0}
+
+    result = db.execute(
+        delete(ChatHistory).where(ChatHistory.user_id == current_user.id)
+    )
+    db.commit()
+    return {
+        "deleted_sessions": len(session_ids),
+        "deleted_messages": int(result.rowcount or 0),
+    }
+
+
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_session(
     session_id: uuid.UUID,
@@ -143,11 +184,15 @@ def delete_session(
     db: Session = Depends(get_db),
 ) -> None:
     _assert_session_ownership(db, session_id, current_user.id)
-    rows = db.scalars(
-        select(ChatHistory).where(
+    result = db.execute(
+        delete(ChatHistory).where(
             ChatHistory.user_id == current_user.id, ChatHistory.session_id == session_id
         )
-    ).all()
-    for row in rows:
-        db.delete(row)
+    )
+    if (result.rowcount or 0) == 0:
+        raise AppException(
+            status_code=404,
+            detail="Conversation session not found.",
+            code="session_not_found",
+        )
     db.commit()

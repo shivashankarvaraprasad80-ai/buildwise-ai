@@ -44,8 +44,8 @@ from app.services.monitoring_service import compute_project_monitoring_overview
 from app.services.pdf_service import build_progress_report_pdf
 from app.services.storage_service import delete_photo_object, read_photo_bytes, save_photo_bytes
 from app.services.vision_monitoring_service import (
-    analyze_photograph_with_gemini,
-    compare_photographs_with_gemini,
+    analyze_photograph_cv,
+    compare_photographs_cv,
 )
 
 router = APIRouter(tags=["Module 5: Construction Monitoring"])
@@ -525,7 +525,7 @@ async def analyse_photograph(
         ).all()
     )
 
-    result = await analyze_photograph_with_gemini(project=project, photo=photo, stages=stages)
+    result = analyze_photograph_cv(db, project=project, photo=photo, stages=stages)
     analysis = PhotoAIAnalysis(
         project_id=project.id,
         photograph_id=photo.id,
@@ -660,7 +660,8 @@ async def compare_project_photographs(
             .order_by(ConstructionStage.order_index.asc())
         ).all()
     )
-    cmp_result = await compare_photographs_with_gemini(
+    cmp_result = compare_photographs_cv(
+        db,
         project=project,
         earlier_photo=earlier_photo,
         recent_photo=recent_photo,

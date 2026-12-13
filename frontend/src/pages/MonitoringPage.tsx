@@ -650,11 +650,10 @@ export const MonitoringPage: React.FC = () => {
                       )}
                       <div>
                         <div
-                          className={`text-xs font-semibold ${
-                            task.status === "completed"
+                          className={`text-xs font-semibold ${task.status === "completed"
                               ? "text-slate-400 line-through"
                               : "text-navy-900"
-                          }`}
+                            }`}
                         >
                           {task.title}
                         </div>
@@ -1172,7 +1171,7 @@ export const MonitoringPage: React.FC = () => {
                   AI Construction Photo Monitoring Insights
                 </h2>
               </div>
-              <Badge variant="orange">Gemini Vision · Human Approval Required</Badge>
+              <Badge variant="orange">Automated CV + Knowledge Base · Human Approval Required</Badge>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

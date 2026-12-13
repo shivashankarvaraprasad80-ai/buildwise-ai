@@ -154,120 +154,67 @@ def test_module3_materials_recommend_and_compare(client: TestClient, auth_header
     assert del_mat.status_code == 204
 
 
-def test_module4_ai_assistant_unconfigured_and_mocked(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch
+def test_module4_ai_assistant_knowledge_base_and_deterministic(
+    client: TestClient, auth_headers: dict[str, str]
 ):
     project_id = _create_sample_project(client, auth_headers)
 
-    # Without LLM_API_KEY, server returns clear 503 configuration guidance
-    monkeypatch.setenv("LLM_API_KEY", "")
-    get_settings.cache_clear()
+    # Strictly LLM-free assistant runs via Knowledge Base & Rule Engine without API keys
     status_off = client.get("/api/v1/assistant/status", headers=auth_headers)
     assert status_off.status_code == 200
-    assert status_off.json()["configured"] is False
-
-    unconf = client.post(
-        "/api/v1/assistant/chat",
-        headers=auth_headers,
-        json={"message": "How long should I cure an RCC slab?", "project_id": project_id},
-    )
-    assert unconf.status_code == 503
-    assert unconf.json()["code"] == "llm_not_configured"
-
-    # With LLM_API_KEY and mocked upstream call, chat persists to history
-    monkeypatch.setenv("LLM_API_KEY", "test-key")
-    monkeypatch.setenv("LLM_PROVIDER", "gemini")
-    get_settings.cache_clear()
-
-    async def fake_gemini(**kwargs):
-        return "Cure RCC slabs continuously with ponding for at least 10-14 days."
-
-    monkeypatch.setattr("app.services.ai_service._call_gemini", fake_gemini)
+    assert status_off.json()["configured"] is True
+    assert status_off.json()["external_llm_configured"] is False
+    assert status_off.json()["llm_free_mode"] is True
+    assert status_off.json()["independent_mode_ready"] is True
 
     chat_res = client.post(
         "/api/v1/assistant/chat",
         headers=auth_headers,
-        json={"message": "How long should I cure an RCC slab?", "project_id": project_id},
+        json={"message": "How should I cure an RCC slab?", "project_id": project_id},
     )
     assert chat_res.status_code == 200
+    assert chat_res.json()["assistant_message"]["metadata_json"]["source_mode"] in (
+        "database_retrieval",
+        "rag_internal",
+    )
+    assert "curing" in chat_res.json()["assistant_message"]["content"].lower()
     session_id = chat_res.json()["session_id"]
-    assert "10-14 days" in chat_res.json()["assistant_message"]["content"]
 
     hist = client.get(f"/api/v1/assistant/sessions/{session_id}", headers=auth_headers)
     assert hist.status_code == 200
     assert len(hist.json()) == 2
 
+    sessions_before = client.get("/api/v1/assistant/sessions", headers=auth_headers)
+    assert sessions_before.status_code == 200
+    assert len(sessions_before.json()) == 1
+    assert "cure an rcc slab" in sessions_before.json()[0]["last_message"].lower()
 
-def test_gemini_client_headers_model_prefix_and_errors(monkeypatch):
-    import asyncio
-    import httpx
-    from app.core.exceptions import AppException
-    from app.services.ai_service import _call_gemini
+    # Delete a single conversation session
+    del_single = client.delete(f"/api/v1/assistant/sessions/{session_id}", headers=auth_headers)
+    assert del_single.status_code == 204
+    assert client.delete(f"/api/v1/assistant/sessions/{session_id}", headers=auth_headers).status_code == 404
+    assert client.get("/api/v1/assistant/sessions", headers=auth_headers).json() == []
 
-    captured = {}
-
-    class FakeResponse:
-        def __init__(self, status_code, payload):
-            self.status_code = status_code
-            self._payload = payload
-
-        def json(self):
-            return self._payload
-
-    class FakeAsyncClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, url, headers=None, json=None, **kwargs):
-            captured["url"] = url
-            captured["headers"] = headers
-            captured["kwargs"] = kwargs
-            captured["json"] = json
-            return FakeResponse(
-                200,
-                {
-                    "candidates": [
-                        {"content": {"parts": [{"text": "Use M20 grade concrete "}, {"text": "with 10-day curing."}]}}
-                    ]
-                },
-            )
-
-    monkeypatch.setattr("app.services.ai_service.httpx.AsyncClient", FakeAsyncClient)
-
-    reply = asyncio.run(
-        _call_gemini(
-            api_key="secret-gemini-key",
-            model="models/gemini-2.5-flash",
-            system_prompt="Be helpful",
-            history=[{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}],
-            user_message="Concrete grade?",
-        )
+    # Create two sessions and clear all
+    s1 = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth_headers,
+        json={"message": "What are construction stages?"},
     )
-    assert reply == "Use M20 grade concrete with 10-day curing."
-    assert captured["url"].endswith("/v1beta/models/gemini-2.5-flash:generateContent")
-    assert captured["headers"]["x-goog-api-key"] == "secret-gemini-key"
-    assert "params" not in captured["kwargs"]
+    assert s1.status_code == 200
+    s2 = client.post(
+        "/api/v1/assistant/chat",
+        headers=auth_headers,
+        json={"message": "Compare AAC blocks vs bricks"},
+    )
+    assert s2.status_code == 200
+    assert len(client.get("/api/v1/assistant/sessions", headers=auth_headers).json()) == 2
 
-    # Network error maps to 502 without leaking key
-    class FailingAsyncClient(FakeAsyncClient):
-        async def post(self, *args, **kwargs):
-            raise httpx.ConnectError("connection refused")
-
-    monkeypatch.setattr("app.services.ai_service.httpx.AsyncClient", FailingAsyncClient)
-    try:
-        asyncio.run(
-            _call_gemini("secret-gemini-key", "gemini-2.5-flash", "sys", [], "hi")
-        )
-        assert False, "Expected AppException"
-    except AppException as exc:
-        assert exc.status_code == 502
-        assert "secret-gemini-key" not in exc.detail
+    clear_all = client.delete("/api/v1/assistant/sessions", headers=auth_headers)
+    assert clear_all.status_code == 200
+    assert clear_all.json()["deleted_sessions"] == 2
+    assert clear_all.json()["deleted_messages"] == 4
+    assert client.get("/api/v1/assistant/sessions", headers=auth_headers).json() == []
 
 
 def test_module5_monitoring_and_photo_upload(client: TestClient, auth_headers: dict[str, str]):

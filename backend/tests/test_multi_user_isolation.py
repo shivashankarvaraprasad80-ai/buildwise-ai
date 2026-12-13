@@ -23,78 +23,8 @@ def _register_and_headers(client: TestClient, email: str, password: str, name: s
     return data["user"], {"Authorization": f"Bearer {data['access_token']}"}
 
 
-def test_complete_multi_user_saas_isolation(client: TestClient, monkeypatch):
-    monkeypatch.setenv("LLM_API_KEY", "test-isolation-gemini-key")
-    monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash")
-    get_settings.cache_clear()
-
-    ai_prompts_seen: list[str] = []
-
-    class FakeResponse:
-        def __init__(self, body: dict):
-            self.status_code = 200
-            self._body = body
-
-        def json(self):
-            return self._body
-
-    class IsolationFakeHttpClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, url, headers=None, json=None, **kwargs):
-            sys_text = ""
-            if json and "system_instruction" in json:
-                sys_text = json["system_instruction"]["parts"][0]["text"]
-            ai_prompts_seen.append(sys_text)
-
-            contents = json.get("contents", []) if json else []
-            parts = contents[0].get("parts", []) if contents else []
-            inline_count = sum(1 for p in parts if isinstance(p, dict) and "inline_data" in p)
-            if inline_count == 2:
-                text = json_lib_dumps(
-                    {
-                        "visible_changes": ["Wall progress visible"],
-                        "unchanged_or_unclear": [],
-                        "assumptions_limitations": ["Angle difference"],
-                        "potential_concerns": [],
-                        "recommended_actions": [],
-                        "comparison_summary": "Visible wall work added.",
-                        "confidence_level": "medium",
-                    }
-                )
-            elif inline_count == 1:
-                text = json_lib_dumps(
-                    {
-                        "detected_activities": ["Masonry laying"],
-                        "suggested_stage_name": "Brickwork & Masonry",
-                        "materials_equipment": ["Clay bricks"],
-                        "visual_observations": ["Perimeter brickwork visible"],
-                        "concerns": [],
-                        "suggested_next_actions": ["Check plumb line"],
-                        "progress_summary": "Brickwork visible; verify on site.",
-                        "confidence_level": "medium",
-                        "is_image_unclear": False,
-                        "uncertainty_note": "Hidden mortar mix cannot be verified.",
-                    }
-                )
-            else:
-                text = "Isolated AI reply using only your authorized project context."
-            return FakeResponse({"candidates": [{"content": {"parts": [{"text": text}]}}]})
-
-    import json as json_lib
-
-    json_lib_dumps = json_lib.dumps
-    monkeypatch.setattr("app.services.ai_service.httpx.AsyncClient", IsolationFakeHttpClient)
-    monkeypatch.setattr("app.services.vision_monitoring_service.httpx.AsyncClient", IsolationFakeHttpClient)
-
-    # 1. Register User A and populate records across all modules
+def test_complete_multi_user_saas_isolation(client: TestClient):
+    # 1. Register User A and populate records across all modules (100% LLM-free)
     user_a, headers_a = _register_and_headers(client, "alice@buildwise.ai", "AlicePass!123", "Alice Architect")
 
     proj_res = client.post(
@@ -343,6 +273,10 @@ def test_complete_multi_user_saas_isolation(client: TestClient, monkeypatch):
 
     # 5. User B AI Assistant cannot access User A's session_id or project_id or context
     assert client.delete(f"/api/v1/assistant/sessions/{session_id_a}", headers=headers_b).status_code == 404
+    bob_clear = client.delete("/api/v1/assistant/sessions", headers=headers_b)
+    assert bob_clear.status_code == 200
+    assert bob_clear.json()["deleted_sessions"] == 0
+    assert len(client.get("/api/v1/assistant/sessions", headers=headers_a).json()) == 1
     assert (
         client.post(
             "/api/v1/assistant/chat",
@@ -360,7 +294,6 @@ def test_complete_multi_user_saas_isolation(client: TestClient, monkeypatch):
         == 404
     )
 
-    ai_prompts_seen.clear()
     bob_proj = client.post(
         "/api/v1/projects",
         headers=headers_b,
@@ -378,10 +311,10 @@ def test_complete_multi_user_saas_isolation(client: TestClient, monkeypatch):
         json={"project_id": bob_proj, "message": "Summarize my project"},
     )
     assert bob_chat.status_code == 200
-    assert len(ai_prompts_seen) == 1
-    assert "Bob Duplex" in ai_prompts_seen[0]
-    assert "Alice Secret Villa" not in ai_prompts_seen[0]
-    assert "9,876,543" not in ai_prompts_seen[0]
+    bob_content = bob_chat.json()["assistant_message"]["content"]
+    assert "Bob Duplex" in bob_content
+    assert "Alice Secret Villa" not in bob_content
+    assert "9,876,543" not in bob_content
 
     # 6. Account login switching check
     login_a = client.post("/api/v1/auth/login", json={"email": "alice@buildwise.ai", "password": "AlicePass!123"})

@@ -77,7 +77,7 @@ def create_app() -> FastAPI:
                         },
                     )
             elif (
-                path.startswith(f"{cfg.API_V1_PREFIX}/assistant/")
+                path == f"{cfg.API_V1_PREFIX}/assistant/chat"
                 or path.endswith("/analyse")
                 or path.endswith("/photos/compare")
             ):

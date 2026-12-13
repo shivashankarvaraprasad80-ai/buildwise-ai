@@ -9,6 +9,7 @@ from app.api.v1 import (
     cost_estimates,
     dashboard,
     house_plans,
+    knowledge,
     materials,
     monitoring,
     projects,
@@ -38,8 +39,9 @@ def health_check(response: Response, db: Session = Depends(get_db)) -> dict:
         "database": "connected" if db_connected else "disconnected",
         "database_placeholder_password": settings.has_placeholder_db_password,
         "jwt_configured": settings.has_secure_jwt_secret,
-        "llm_configured": bool(settings.effective_llm_api_key),
-        "llm_provider": settings.LLM_PROVIDER,
+        "intelligence_mode": "knowledge_base_deterministic_cv",
+        "knowledge_base_ready": True,
+        "llm_free": True,
         "storage_backend": "local",
         "storage_configured": settings.is_storage_configured,
         "smtp_configured": settings.is_smtp_configured,
@@ -53,6 +55,7 @@ api_router.include_router(projects.router)
 api_router.include_router(house_plans.router)
 api_router.include_router(cost_estimates.router)
 api_router.include_router(materials.router)
+api_router.include_router(knowledge.router)
 api_router.include_router(ai_assistant.router)
 api_router.include_router(monitoring.router)
 api_router.include_router(studio_3d.router)

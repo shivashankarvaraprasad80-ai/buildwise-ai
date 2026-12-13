@@ -1,11 +1,8 @@
-import json
 import re
 
-from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.schemas.house_plan import HousePlanGenerateRequest
 from app.schemas.studio_3d import AIDesignPatch, BuildingConfigInput
-from app.services.ai_service import _call_gemini, _call_openai_compatible
 from app.services.planning_engine import _compute_setbacks, generate_house_plan
 
 STUDIO_DISCLAIMER = (
@@ -744,69 +741,26 @@ def generate_3d_studio_model(config: BuildingConfigInput, base_layout: dict | No
     return _generate_procedural_scene(config, base_layout=base_layout)
 
 
-async def apply_ai_design_modification(
+def _apply_patch_to_config(
     config: BuildingConfigInput,
-    instruction: str,
-) -> tuple[BuildingConfigInput, AIDesignPatch]:
-    """Use backend LLM API to translate user instructions into a validated Pydantic config patch."""
-    settings = get_settings()
-    api_key = settings.effective_llm_api_key
-    if not api_key:
-        raise AppException(
-            status_code=503,
-            detail="LLM API key is not configured in backend/.env for AI design modifications.",
-            code="llm_not_configured",
-        )
-
-    system_prompt = (
-        "You are a BIM & architectural configuration translator. Convert the user's building modification "
-        "request into ONLY a valid JSON object matching these optional fields:\n"
-        '{"add_bedrooms": int (-3..4), "add_bathrooms": int (-3..4), "num_floors_delta": int (-2..2), '
-        '"living_scale_pct": float (75..150), "bedroom_scale_pct": float (80..140), '
-        '"has_balcony": bool|null, "roof_type": "flat"|"gable"|"hip"|null, '
-        '"exterior_style": "modern"|"classic"|"minimal"|"tropical"|null, '
-        '"window_density": "low"|"standard"|"high"|null, '
-        '"staircase_location": "center"|"left"|"right"|"rear"|null, '
-        '"parking_spaces": int (0..6)|null, "summary": "concise summary"}\n'
-        "Return ONLY raw JSON without markdown fences."
-    )
-    user_prompt = (
-        f"Current configuration: floors={config.num_floors}, bedrooms={config.bedrooms}, "
-        f"bathrooms={config.bathrooms}, roof_type={config.roof_type}, exterior_style={config.exterior_style}, "
-        f"has_balcony={config.has_balcony}, window_density={config.window_density}, "
-        f"staircase_location={config.staircase_location}, parking_spaces={config.site.parking_spaces}.\n"
-        f"User modification request: {instruction}"
-    )
-
-    provider = settings.LLM_PROVIDER.lower().strip()
-    if provider == "gemini":
-        raw = await _call_gemini(api_key, settings.LLM_MODEL, system_prompt, [], user_prompt)
-    elif provider in ("openai", "openai_compatible"):
-        raw = await _call_openai_compatible(
-            api_key, settings.LLM_MODEL, settings.LLM_BASE_URL, system_prompt, [], user_prompt
-        )
-    else:
-        raise AppException(status_code=500, detail="Unsupported LLM_PROVIDER", code="llm_invalid_provider")
-
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE | re.MULTILINE).strip()
-    try:
-        parsed = json.loads(cleaned)
-        patch = AIDesignPatch.model_validate(parsed)
-    except Exception as exc:
-        raise AppException(
-            status_code=502,
-            detail=f"AI returned an invalid design patch format: {exc}",
-            code="ai_patch_invalid",
-        ) from exc
-
+    patch: AIDesignPatch,
+) -> BuildingConfigInput:
     updated = config.model_copy(deep=True)
     updated.bedrooms = max(1, min(12, updated.bedrooms + patch.add_bedrooms))
     updated.bathrooms = max(1, min(12, updated.bathrooms + patch.add_bathrooms))
     updated.num_floors = max(1, min(5, updated.num_floors + patch.num_floors_delta))
-    updated.living_width_ft = round(max(10.0, min(40.0, updated.living_width_ft * (patch.living_scale_pct / 100.0))), 1)
-    updated.living_length_ft = round(max(10.0, min(40.0, updated.living_length_ft * (patch.living_scale_pct / 100.0))), 1)
-    updated.bedroom_width_ft = round(max(8.0, min(30.0, updated.bedroom_width_ft * (patch.bedroom_scale_pct / 100.0))), 1)
-    updated.bedroom_length_ft = round(max(8.0, min(30.0, updated.bedroom_length_ft * (patch.bedroom_scale_pct / 100.0))), 1)
+    updated.living_width_ft = round(
+        max(10.0, min(40.0, updated.living_width_ft * (patch.living_scale_pct / 100.0))), 1
+    )
+    updated.living_length_ft = round(
+        max(10.0, min(40.0, updated.living_length_ft * (patch.living_scale_pct / 100.0))), 1
+    )
+    updated.bedroom_width_ft = round(
+        max(8.0, min(30.0, updated.bedroom_width_ft * (patch.bedroom_scale_pct / 100.0))), 1
+    )
+    updated.bedroom_length_ft = round(
+        max(8.0, min(30.0, updated.bedroom_length_ft * (patch.bedroom_scale_pct / 100.0))), 1
+    )
     if patch.has_balcony is not None:
         updated.has_balcony = patch.has_balcony
     if patch.roof_type is not None:
@@ -819,5 +773,182 @@ async def apply_ai_design_modification(
         updated.staircase_location = patch.staircase_location
     if patch.parking_spaces is not None:
         updated.site.parking_spaces = patch.parking_spaces
+    return updated
 
-    return updated, patch
+
+def parse_deterministic_3d_patch(
+    config: BuildingConfigInput,
+    instruction: str,
+) -> AIDesignPatch | None:
+    """Rule-based NLP parser mapping structured architectural instructions to a validated patch."""
+    text = instruction.strip()
+    lower = text.lower()
+    changes: list[str] = []
+    patch_data: dict[str, object] = {}
+
+    # 1. Bedrooms delta or explicit target
+    add_bed = re.search(r"\b(?:add|include|extra|increase)\s+(?:an(?:other)?|a|\+?(\d+))\s+(?:more\s+)?bedrooms?\b", lower)
+    another_bed = re.search(r"\badd\s+another\s+bedroom\b", lower)
+    rem_bed = re.search(r"\b(?:remove|reduce|delete|decrease)\s+(?:a|1|(\d+))?\s*bedrooms?\b", lower)
+    set_bed = re.search(r"\b(\d+)\s*(?:bedrooms?|bhk)\b", lower)
+    if another_bed:
+        patch_data["add_bedrooms"] = 1
+        changes.append("Added 1 bedroom")
+    elif add_bed:
+        delta = max(1, min(4, int(add_bed.group(1) or 1)))
+        patch_data["add_bedrooms"] = delta
+        changes.append(f"Added {delta} bedroom(s)")
+    elif rem_bed:
+        delta = max(1, min(3, int(rem_bed.group(1) or 1)))
+        patch_data["add_bedrooms"] = -delta
+        changes.append(f"Reduced bedrooms by {delta}")
+    elif set_bed and not re.search(r"\b(?:add|remove|increase|decrease)\b", lower):
+        target = max(1, min(12, int(set_bed.group(1))))
+        delta = max(-3, min(4, target - config.bedrooms))
+        if delta != 0:
+            patch_data["add_bedrooms"] = delta
+            changes.append(f"Set bedrooms to {config.bedrooms + delta}")
+
+    # 2. Bathrooms delta or explicit target
+    add_bath = re.search(r"\b(?:add|include|extra)\s+(?:an(?:other)?|a|(\d+))\s+(?:more\s+)?bath(?:room)?s?\b", lower)
+    rem_bath = re.search(r"\b(?:remove|reduce|delete)\s+(?:a|1|(\d+))?\s*bath(?:room)?s?\b", lower)
+    if add_bath:
+        delta = max(1, min(4, int(add_bath.group(1) or 1)))
+        patch_data["add_bathrooms"] = delta
+        changes.append(f"Added {delta} bathroom(s)")
+    elif rem_bath:
+        delta = max(1, min(3, int(rem_bath.group(1) or 1)))
+        patch_data["add_bathrooms"] = -delta
+        changes.append(f"Reduced bathrooms by {delta}")
+
+    # 3. Floors / storeys / G+N
+    g_plus = re.search(r"\bg\s*\+\s*(\d)\b", lower)
+    set_floors = re.search(r"\b(?:make\s+it|set\s+to|to)?\s*(\d)\s*(?:floors?|storeys?|stories)\b", lower)
+    add_floor = re.search(r"\b(?:add|increase)\s+(?:a|another|1|(\d+))?\s*(?:more\s+)?(?:floors?|storeys?|level)\b", lower)
+    rem_floor = re.search(r"\b(?:remove|reduce|decrease)\s+(?:a|1|(\d+))?\s*(?:floors?|storeys?|level)\b", lower)
+    if g_plus:
+        target_floors = max(1, min(5, int(g_plus.group(1)) + 1))
+        delta = max(-2, min(2, target_floors - config.num_floors))
+        if delta != 0:
+            patch_data["num_floors_delta"] = delta
+            changes.append(f"Set floors to {config.num_floors + delta}")
+    elif add_floor:
+        delta = max(1, min(2, int(add_floor.group(1) or 1)))
+        patch_data["num_floors_delta"] = delta
+        changes.append(f"Added {delta} floor(s)")
+    elif rem_floor:
+        delta = max(1, min(2, int(rem_floor.group(1) or 1)))
+        patch_data["num_floors_delta"] = -delta
+        changes.append(f"Reduced floors by {delta}")
+    elif set_floors and "parking" not in lower[max(0, set_floors.start() - 10):set_floors.end() + 10]:
+        target_floors = max(1, min(5, int(set_floors.group(1))))
+        delta = max(-2, min(2, target_floors - config.num_floors))
+        if delta != 0:
+            patch_data["num_floors_delta"] = delta
+            changes.append(f"Set floors to {config.num_floors + delta}")
+
+    # 4. Roof type
+    for roof in ("gable", "hip", "flat"):
+        if re.search(rf"\b{roof}\b", lower) and ("roof" in lower or "change" in lower or "switch" in lower or "with" in lower):
+            patch_data["roof_type"] = roof
+            changes.append(f"Changed roof to {roof}")
+            break
+
+    # 5. Exterior style
+    for style in ("modern", "classic", "minimal", "tropical"):
+        if re.search(rf"\b{style}\b", lower):
+            patch_data["exterior_style"] = style
+            changes.append(f"Set exterior style to {style}")
+            break
+
+    # 6. Balcony toggle
+    if re.search(r"\b(remove|no|without|hide|disable)\s+(?:the\s+)?balcon(?:y|ies)\b", lower):
+        patch_data["has_balcony"] = False
+        changes.append("Removed balcony")
+    elif re.search(r"\b(add|include|with|enable|want)\s+(?:a\s+)?balcon(?:y|ies)\b", lower) or "balcony" in lower:
+        patch_data["has_balcony"] = True
+        changes.append("Included balcony")
+
+    # 7. Window density
+    if re.search(r"\b(more|high|larger|bigger|extra)\s+windows?\b|\bhigh\s+window\b", lower):
+        patch_data["window_density"] = "high"
+        changes.append("Set window density to high")
+    elif re.search(r"\b(fewer|less|low|small|minimal)\s+windows?\b|\blow\s+window\b", lower):
+        patch_data["window_density"] = "low"
+        changes.append("Set window density to low")
+    elif re.search(r"\bstandard\s+windows?\b", lower):
+        patch_data["window_density"] = "standard"
+        changes.append("Set window density to standard")
+
+    # 8. Staircase location
+    if "stair" in lower:
+        for loc in ("center", "left", "right", "rear"):
+            if re.search(rf"\b{loc}\b", lower):
+                patch_data["staircase_location"] = loc
+                changes.append(f"Moved staircase to {loc}")
+                break
+
+    # 9. Parking spaces
+    no_park = re.search(r"\b(no|remove|zero)\s+parking\b", lower)
+    set_park = re.search(r"\b(\d+)\s+parking(?:\s+spaces?|\s+slots?|\s+cars?)?\b|\bparking\s+(?:for\s+)?(\d+)\b", lower)
+    add_park = re.search(r"\badd\s+(?:a|1|(\d+))?\s*parking\b", lower)
+    if no_park:
+        patch_data["parking_spaces"] = 0
+        changes.append("Set parking spaces to 0")
+    elif set_park:
+        val = int(set_park.group(1) or set_park.group(2))
+        patch_data["parking_spaces"] = max(0, min(6, val))
+        changes.append(f"Set parking spaces to {patch_data['parking_spaces']}")
+    elif add_park:
+        delta = int(add_park.group(1) or 1)
+        patch_data["parking_spaces"] = max(0, min(6, config.site.parking_spaces + delta))
+        changes.append(f"Updated parking spaces to {patch_data['parking_spaces']}")
+
+    # 10. Room sizing
+    if re.search(r"\bliving\b", lower):
+        pct_match = re.search(r"by\s+(\d{1,2})\s*%", lower)
+        pct_delta = float(pct_match.group(1)) if pct_match else 15.0
+        if re.search(r"\b(increase|enlarge|expand|bigger|larger|wider)\b", lower):
+            patch_data["living_scale_pct"] = min(150.0, 100.0 + pct_delta)
+            changes.append(f"Enlarged living room ({patch_data['living_scale_pct']:.0f}%)")
+        elif re.search(r"\b(decrease|reduce|smaller|compact|shrink)\b", lower):
+            patch_data["living_scale_pct"] = max(75.0, 100.0 - pct_delta)
+            changes.append(f"Reduced living room ({patch_data['living_scale_pct']:.0f}%)")
+
+    if re.search(r"\bbedrooms?\b", lower) and re.search(r"\b(bigger|larger|enlarge|wider|smaller|compact)\b", lower):
+        pct_match = re.search(r"by\s+(\d{1,2})\s*%", lower)
+        pct_delta = float(pct_match.group(1)) if pct_match else 15.0
+        if re.search(r"\b(bigger|larger|enlarge|wider)\b", lower):
+            patch_data["bedroom_scale_pct"] = min(140.0, 100.0 + pct_delta)
+            changes.append(f"Enlarged bedroom size ({patch_data['bedroom_scale_pct']:.0f}%)")
+        else:
+            patch_data["bedroom_scale_pct"] = max(80.0, 100.0 - pct_delta)
+            changes.append(f"Reduced bedroom size ({patch_data['bedroom_scale_pct']:.0f}%)")
+
+    if not changes:
+        return None
+
+    patch_data["summary"] = "; ".join(changes)[:255]
+    patch_data["source_mode"] = "deterministic_rule"
+    return AIDesignPatch.model_validate(patch_data)
+
+
+async def apply_ai_design_modification(
+    config: BuildingConfigInput,
+    instruction: str,
+) -> tuple[BuildingConfigInput, AIDesignPatch]:
+    """Translate design instructions into a validated Pydantic config patch strictly without LLMs."""
+    rule_patch = parse_deterministic_3d_patch(config, instruction)
+    if rule_patch is not None:
+        return _apply_patch_to_config(config, rule_patch), rule_patch
+
+    raise AppException(
+        status_code=422,
+        detail=(
+            "Could not match that instruction to supported rule-based 3D modifications "
+            "(bedrooms, bathrooms, floors/G+N, flat/gable/hip roof, exterior style, balcony, "
+            "window density, staircase location, parking spaces, or living/bedroom scaling). "
+            "Please rephrase using explicit structural or layout parameters."
+        ),
+        code="unrecognized_3d_instruction",
+    )

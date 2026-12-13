@@ -1,0 +1,25 @@
+preset: nano
+seed: 42
+model:
+  vocab_size: 4096
+  context_length: 256
+  n_layers: 4
+  n_heads: 4
+  d_model: 192
+  d_ff: 768
+  dropout: 0.1
+  bias: false
+  tie_weights: true
+training:
+  micro_batch_size: 4
+  grad_accum_steps: 4
+  learning_rate: 0.0006
+  min_learning_rate: 0.00006
+  weight_decay: 0.1
+  warmup_steps: 20
+  max_steps: 200
+  eval_interval: 25
+  eval_iters: 10
+  grad_clip: 1.0
+  device: cpu
+  dtype: float32

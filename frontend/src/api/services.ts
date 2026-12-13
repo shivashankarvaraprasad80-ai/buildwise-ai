@@ -6,6 +6,9 @@ import type {
   CostEstimateResult,
   DashboardSummary,
   HousePlanResult,
+  KnowledgeCategoriesResponse,
+  KnowledgeEntry,
+  KnowledgeSearchResponse,
   MaterialRecommendationItem,
   MonitoringOverview,
   PhotoAnalysis,
@@ -122,6 +125,33 @@ export const assistantApi = {
   messages: (sessionId: string) => apiRequest<ChatMessage[]>(`/assistant/sessions/${sessionId}`),
   deleteSession: (sessionId: string) =>
     apiRequest<void>(`/assistant/sessions/${sessionId}`, { method: "DELETE" }),
+  deleteAllSessions: () =>
+    apiRequest<{ deleted_sessions: number; deleted_messages: number }>("/assistant/sessions", {
+      method: "DELETE",
+    }),
+};
+
+export const knowledgeApi = {
+  categories: () => apiRequest<KnowledgeCategoriesResponse>("/knowledge/categories"),
+  search: (params: {
+    q?: string;
+    category?: string;
+    stage_name?: string;
+    region?: string;
+    limit?: number;
+    project_id?: string;
+  }) => {
+    const query = new URLSearchParams();
+    if (params.q) query.set("q", params.q);
+    if (params.category) query.set("category", params.category);
+    if (params.stage_name) query.set("stage_name", params.stage_name);
+    if (params.region) query.set("region", params.region);
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.project_id) query.set("project_id", params.project_id);
+    return apiRequest<KnowledgeSearchResponse>(`/knowledge/search?${query.toString()}`);
+  },
+  getEntry: (slugOrId: string) =>
+    apiRequest<KnowledgeEntry>(`/knowledge/entries/${encodeURIComponent(slugOrId)}`),
 };
 
 export const monitoringApi = {

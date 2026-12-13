@@ -142,7 +142,7 @@ class PhotoAIAnalysis(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Uuid(as_uuid=True), ForeignKey("construction_stages.id", ondelete="SET NULL"), nullable=True
     )
     suggested_stage_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
-    model_name: Mapped[str] = mapped_column(String(80), default="gemini-2.5-flash", nullable=False)
+    model_name: Mapped[str] = mapped_column(String(80), default="buildwise-cv-kb-v1", nullable=False)
     confidence_level: Mapped[str] = mapped_column(String(32), default="low", nullable=False)
     is_image_unclear: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     uncertainty_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -185,7 +185,7 @@ class PhotoComparison(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     recent_photo_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("uploaded_photographs.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    model_name: Mapped[str] = mapped_column(String(80), default="gemini-2.5-flash", nullable=False)
+    model_name: Mapped[str] = mapped_column(String(80), default="buildwise-cv-kb-v1", nullable=False)
     confidence_level: Mapped[str] = mapped_column(String(32), default="medium", nullable=False)
     visible_changes_json: Mapped[list] = mapped_column(JSONBCompat, default=list, nullable=False)
     unchanged_or_unclear_json: Mapped[list] = mapped_column(JSONBCompat, default=list, nullable=False)

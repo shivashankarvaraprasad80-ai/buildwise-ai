@@ -1,0 +1,6 @@
+# Isolated ML environment for buildwise_lm (install ONLY inside dedicated buildwise_lm/.venv-ml)
+# Install CPU-only PyTorch first:
+#   pip install torch>=2.4.0 --index-url https://download.pytorch.org/whl/cpu
+numpy>=2.0.0
+PyYAML>=6.0.2
+pytest>=8.3.0

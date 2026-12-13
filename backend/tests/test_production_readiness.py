@@ -46,9 +46,19 @@ def test_render_yaml_has_no_s3_or_r2_requirements_and_has_fastapi_and_postgres()
     assert svc["healthCheckPath"] == "/api/v1/health"
 
     env_keys = {item["key"] for item in svc["envVars"]}
-    for forbidden in ("S3_BUCKET", "S3_ENDPOINT_URL", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "STORAGE_BACKEND"):
+    for forbidden in (
+        "S3_BUCKET",
+        "S3_ENDPOINT_URL",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "STORAGE_BACKEND",
+        "LLM_API_KEY",
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "GEMINI_API_KEY",
+    ):
         assert forbidden not in env_keys
-    for required in ("DATABASE_URL", "FRONTEND_APP_URL", "BACKEND_CORS_ORIGINS", "LLM_API_KEY", "UPLOAD_DIR"):
+    for required in ("DATABASE_URL", "FRONTEND_APP_URL", "BACKEND_CORS_ORIGINS", "UPLOAD_DIR"):
         assert required in env_keys
 
     assert len(data["databases"]) == 1
@@ -61,6 +71,9 @@ def test_health_endpoint_exposes_readiness_without_secrets(client: TestClient):
     body = res.json()
     assert body["status"] == "ok"
     assert body["database"] == "connected"
+    assert body["intelligence_mode"] == "knowledge_base_deterministic_cv"
+    assert body["knowledge_base_ready"] is True
+    assert body["llm_free"] is True
     assert body["storage_backend"] == "local"
     assert body["storage_configured"] is True
     assert "environment" in body
@@ -70,10 +83,8 @@ def test_health_endpoint_exposes_readiness_without_secrets(client: TestClient):
 
 
 def test_local_backend_photo_storage_and_missing_file_graceful_handling(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch
+    client: TestClient, auth_headers: dict[str, str]
 ):
-    monkeypatch.setenv("LLM_API_KEY", "test-vision-key")
-    get_settings.cache_clear()
 
     proj = client.post(
         "/api/v1/projects",
@@ -120,54 +131,10 @@ def test_local_backend_photo_storage_and_missing_file_graceful_handling(
     other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
     assert client.get(f"/api/v1/photos/{photo_id}/file", headers=other_headers).status_code == 404
 
-    # AI analysis reads directly from local upload directory
-    class FakeResponse:
-        status_code = 200
-
-        def json(self):
-            return {
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": json.dumps(
-                                        {
-                                            "detected_activities": ["Footing shuttering visible"],
-                                            "suggested_stage_name": "Foundation & Plinth Beam",
-                                            "materials_equipment": ["Timber formwork"],
-                                            "visual_observations": ["Clean excavation pit"],
-                                            "concerns": [],
-                                            "suggested_next_actions": ["Verify footing dimensions on site"],
-                                            "progress_summary": "Footing formwork visible; requires engineer check.",
-                                            "confidence_level": "medium",
-                                            "is_image_unclear": False,
-                                            "uncertainty_note": "Cannot verify rebar cover from photo.",
-                                        }
-                                    )
-                                }
-                            ]
-                        }
-                    }
-                ]
-            }
-
-    class FakeAsyncClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, *args, **kwargs):
-            return FakeResponse()
-
-    monkeypatch.setattr("app.services.vision_monitoring_service.httpx.AsyncClient", FakeAsyncClient)
+    # Automated CV photo analysis reads directly from local upload directory (zero LLM)
     an = client.post(f"/api/v1/photos/{photo_id}/analyse", headers=auth_headers)
     assert an.status_code == 201
+    assert an.json()["model_name"] == "buildwise-cv-kb-v1"
 
     # PDF generation embeds thumbnail cleanly
     pdf = client.get(f"/api/v1/projects/{project_id}/report/pdf", headers=auth_headers)

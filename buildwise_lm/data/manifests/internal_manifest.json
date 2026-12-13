@@ -1,0 +1,26 @@
+{
+  "total_documents": 78,
+  "external_llm_used": false,
+  "licenses": [
+    "BuildWise-AI-Internal-Domain-Assets"
+  ],
+  "sources": [
+    "BuildWise AI 3D Studio Engine (backend/app/services/studio_3d_engine.py)",
+    "BuildWise AI Cost Engine (cost_engine.py) & Handover Inspection Principles",
+    "BuildWise AI Cost Engine Specification (backend/app/services/cost_engine.py)",
+    "BuildWise AI Material Catalog (material_engine.py) & Cost Engine (cost_engine.py)",
+    "BuildWise AI Material Catalog Notes (material_engine.py) & Curing Best Practices",
+    "BuildWise AI Material Engine Catalog (backend/app/services/material_engine.py)",
+    "BuildWise AI Regional Presets (backend/app/data/baseline_presets.py)",
+    "BuildWise AI Site Monitoring Governance (monitoring.py & pdf_service.py)",
+    "BuildWise AI Smart House Planner (backend/app/services/planning_engine.py)",
+    "BuildWise AI Stage Sequence & Cost Engine Phase Weights (cost_engine.py)",
+    "BuildWise AI Stage Sequence (baseline_presets.py & cost_engine.py) + Site Safety Checklist",
+    "BuildWise AI Structural Stage Guidance & Cost Engine (cost_engine.py)",
+    "BuildWise-Deterministic-Tool-Schema",
+    "backend/app/data/baseline_presets.py",
+    "backend/app/services/cost_engine.py",
+    "backend/app/services/material_engine.py"
+  ],
+  "output_jsonl": "C:\\Users\\Shiva Shankar\\OneDrive\\Desktop\\Buildwise Ai\\buildwise_lm\\data\\raw\\internal_corpus.jsonl"
+}

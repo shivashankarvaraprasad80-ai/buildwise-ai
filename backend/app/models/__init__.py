@@ -11,6 +11,7 @@ from app.models.monitoring import (
     ProgressUpdate,
     UploadedPhotograph,
 )
+from app.models.knowledge import ConstructionKnowledgeEntry, KnowledgeRetrievalLog
 from app.models.project import Project
 from app.models.studio_3d import (
     BuildingComponent,
@@ -24,7 +25,6 @@ from app.models.studio_3d import (
     ModelVersion,
     SiteModel,
 )
-from app.models.user import User
 from app.models.user import PasswordResetToken, User
 
 __all__ = [
@@ -42,6 +42,8 @@ __all__ = [
     "PhotoAIAnalysis",
     "PhotoComparison",
     "ChatHistory",
+    "ConstructionKnowledgeEntry",
+    "KnowledgeRetrievalLog",
     "BuildingConfiguration",
     "SiteModel",
     "BuildingModel",

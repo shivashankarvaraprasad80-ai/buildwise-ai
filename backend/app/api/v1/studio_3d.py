@@ -410,35 +410,94 @@ async def ai_modify_studio_model(
             raise AppException(status_code=404, detail="3D building model not found.", code="model_not_found")
 
     updated_cfg, patch = await apply_ai_design_modification(payload.config, payload.instruction)
-    scene = generate_3d_studio_model(updated_cfg)
+    base_layout = None
+    if updated_cfg.house_plan_id:
+        plan = db.get(HousePlan, updated_cfg.house_plan_id)
+        if plan and plan.user_id == current_user.id:
+            base_layout = plan.layout_json
+    scene = generate_3d_studio_model(updated_cfg, base_layout=base_layout)
 
     saved_model = None
     if existing and payload.save_version:
-            latest_ver = db.scalar(
-                select(ModelVersion)
-                .where(ModelVersion.building_model_id == existing.id)
-                .order_by(ModelVersion.version_number.desc())
-                .limit(1)
+        latest_ver = db.scalar(
+            select(ModelVersion)
+            .where(ModelVersion.building_model_id == existing.id)
+            .order_by(ModelVersion.version_number.desc())
+            .limit(1)
+        )
+        next_ver = (latest_ver.version_number + 1) if latest_ver else 2
+        cfg_row = db.get(BuildingConfiguration, existing.configuration_id)
+        if cfg_row:
+            cfg_row.config_json = updated_cfg.model_dump(mode="json")
+
+        site_geo = scene["site_geometry_json"]
+        site_row = db.scalar(select(SiteModel).where(SiteModel.configuration_id == existing.configuration_id))
+        if site_row:
+            site_row.plot_length_ft = updated_cfg.site.plot_length_ft
+            site_row.plot_width_ft = updated_cfg.site.plot_width_ft
+            site_row.plot_area_sqft = site_geo["plot_area_sqft"]
+            site_row.orientation = updated_cfg.site.orientation
+            site_row.road_facing_direction = updated_cfg.site.road_facing_direction
+            site_row.site_geometry_json = site_geo
+
+        b_meta = scene["building_metadata"]
+        existing.num_floors = updated_cfg.num_floors
+        existing.building_width_ft = b_meta["building_width_ft"]
+        existing.building_length_ft = b_meta["building_length_ft"]
+        existing.roof_type = updated_cfg.roof_type
+        existing.exterior_style = updated_cfg.exterior_style
+        existing.metadata_json = b_meta
+
+        old_floors = db.scalars(select(BuildingFloor).where(BuildingFloor.building_model_id == existing.id)).all()
+        for old_fl in old_floors:
+            db.delete(old_fl)
+        old_comps = db.scalars(
+            select(BuildingComponent).where(BuildingComponent.building_model_id == existing.id)
+        ).all()
+        for old_c in old_comps:
+            db.delete(old_c)
+        db.flush()
+
+        for fl in scene["floors"]:
+            floor_row = BuildingFloor(
+                building_model_id=existing.id,
+                floor_number=fl["floor_number"],
+                label=fl["label"],
+                elevation_ft=fl["elevation_ft"],
+                floor_height_ft=fl["floor_height_ft"],
+                slab_area_sqft=fl["slab_area_sqft"],
             )
-            next_ver = (latest_ver.version_number + 1) if latest_ver else 2
-            cfg_row = db.get(BuildingConfiguration, existing.configuration_id)
-            if cfg_row:
-                cfg_row.config_json = updated_cfg.model_dump(mode="json")
-            existing.num_floors = updated_cfg.num_floors
-            existing.roof_type = updated_cfg.roof_type
-            existing.exterior_style = updated_cfg.exterior_style
-            existing.metadata_json = scene["building_metadata"]
-            db.add(
-                ModelVersion(
-                    configuration_id=existing.configuration_id,
-                    building_model_id=existing.id,
-                    version_number=next_ver,
-                    change_summary=patch.summary,
-                    snapshot_json=updated_cfg.model_dump(mode="json"),
+            db.add(floor_row)
+            db.flush()
+            for rm in fl["rooms"]:
+                db.add(
+                    BuildingRoom(
+                        floor_id=floor_row.id,
+                        name=rm["name"],
+                        room_type=rm["room_type"],
+                        width_ft=rm["width_ft"],
+                        length_ft=rm["length_ft"],
+                        height_ft=rm["height_ft"],
+                        position_x_ft=rm["position_x_ft"],
+                        position_y_ft=rm["position_y_ft"],
+                        room_metadata_json={"area_sqft": rm["area_sqft"], "floor_number": rm["floor_number"]},
+                    )
                 )
+
+        for comp in scene["components"]:
+            db.add(BuildingComponent(building_model_id=existing.id, **comp))
+
+        db.add(
+            ModelVersion(
+                configuration_id=existing.configuration_id,
+                building_model_id=existing.id,
+                version_number=next_ver,
+                change_summary=patch.summary,
+                snapshot_json=updated_cfg.model_dump(mode="json"),
             )
-            db.commit()
-            saved_model = existing
+        )
+        db.commit()
+        saved_model = existing
 
     return {
         "patch": patch.model_dump(),

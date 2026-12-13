@@ -5,7 +5,7 @@ This guide covers deploying **BuildWise AI** using:
 - **Backend:** Render Python Web Service (`backend/`)
 - **Database:** Render Managed PostgreSQL (`buildwise-ai-db`)
 - **Site Photograph Storage:** Temporary local backend container storage (`UPLOAD_DIR=uploads`) with metadata persisted in PostgreSQL
-- **AI:** Google Gemini API (`LLM_API_KEY`, server-side only)
+- **Intelligence Engine:** 100% LLM-free PostgreSQL Full-Text Knowledge Base, deterministic engineering calculators, and classical computer-vision inspection (`Pillow` + `NumPy`)
 
 > **Important Note on Temporary Photo Storage:** On Render free/standard containers without an attached Render Disk, files stored in `backend/uploads/` persist during active container uptime and are cleared when the service redeploys or restarts. Missing files are handled cleanly (`404` / `"Unable to load image"`) without crashing the app, while PostgreSQL metadata and all project records remain intact.
 
@@ -37,7 +37,6 @@ git push origin main
      - **Start:** `python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT` (automatically converts Render's `DATABASE_URL` to `postgresql+psycopg://` and applies all Alembic migrations cleanly)
      - **Health check:** `/api/v1/health`
 3. Fill in the prompted Render environment variables (**buildwise-ai-api → Environment**):
-   - **`LLM_API_KEY`** *(required for AI Assistant & AI Photo Inspection)*: Your Google Gemini API key.
    - **`FRONTEND_APP_URL`** *(temporary until Vercel deploys)*: Set to `http://localhost:5173`, then update to your live `https://<your-app>.vercel.app` URL right after Step 3.
    - **`BACKEND_CORS_ORIGINS`** *(temporary until Vercel deploys)*: Set to `http://localhost:5173`, then update to your live `https://<your-app>.vercel.app` URL right after Step 3.
 4. *(Optional)* **Email Password Recovery (`SMTP_*`):** SMTP is **optional**. Login, registration, and all construction modules work without it. If you want **Forgot Password** to send reset emails, also add `SMTP_HOST`, `SMTP_PORT` (`587`), `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM_EMAIL` in Render Environment Variables.

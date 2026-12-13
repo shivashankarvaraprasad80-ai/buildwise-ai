@@ -11,8 +11,6 @@ Configure a strong `.env` file (never commit `.env` to Git):
 | `DATABASE_URL` | `postgresql+psycopg://<user>:<strong_password>@<host>:5432/buildwise_ai` |
 | `JWT_SECRET_KEY` | Cryptographically random 64+ character secret |
 | `BACKEND_CORS_ORIGINS` | Exact production frontend origin(s), e.g. `https://app.buildwise.example.com` |
-| `LLM_PROVIDER` | `gemini`, `openai`, or `openai_compatible` |
-| `LLM_API_KEY` | Secret API key kept strictly on the backend |
 | `UPLOAD_DIR` | Persistent volume path for uploaded site photographs |
 
 ---
@@ -47,4 +45,4 @@ alembic upgrade head
 - Terminate HTTPS at your reverse proxy (Nginx, Caddy, or cloud load balancer).
 - Back up PostgreSQL daily (`pg_dump`) and snapshot the `backend/uploads` volume.
 - Restrict upload permissions and enforce `MAX_UPLOAD_SIZE_MB` at both Nginx (`client_max_body_size`) and FastAPI.
-- Rotate `JWT_SECRET_KEY` and `LLM_API_KEY` periodically.
+- Rotate `JWT_SECRET_KEY` periodically.
